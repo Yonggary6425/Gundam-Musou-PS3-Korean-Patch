@@ -8,9 +8,11 @@
 
 | 파일 | 크기 | SHA-256 |
 |---|---|---|
-| `GundamMusou_KOR_Patch_v1.0_xdelta.zip` | 2.8 MB | `b9e52760025b3db7bee8629eccaf14aaea7f59d7bff00b2b55bc159b8d73a932` |
+| `GundamMusou_KOR_Patch_v1.0_xdelta.zip` | 2.8 MB | `ff4a62e468751078db2ce02e03bee95a38f980545dce593772e85f6e41f3bc0b` |
 
 - 원본과의 차이(xdelta)만 담은 패처입니다. 손대지 않은 일본판 원본과 RPCS3가 필요합니다.
+- 제작·시험에 쓴 원본 ISO(복호화 ISO) MD5: `d8107e92622287add152100416d5f686`
+  - 패처는 ISO 전체가 아니라 바꿀 게임 파일을 해시로 검사하므로, 다른 덤프(암호화 ISO+`.dkey`, 폴더)도 게임 파일이 같으면 적용됩니다.
 - 압축을 풀고 게임 폴더나 ISO를 `한글패치_적용.bat` 위에 끌어다 놓으면 됩니다. 자세한 방법은 `읽어보기.txt`와 README를 보세요.
 
 ## 한글화 범위
