@@ -2,6 +2,7 @@
   [ValidateSet('apply','remove')][string]$Mode = 'apply',
   [string]$GameRoot = '',
   [string]$RPCS3Root = '',
+  [string]$Options = '',   # 예: 'vib,stick' / 'vib' / 'stick' / 'none' (생략하면 선택 창)
   [switch]$NoPrompt
 )
 # 건담무쌍 (ガンダム無双, PS3 BLJM60018) 한글패치 적용/제거 스크립트 (Windows PowerShell 5.1 이상)
@@ -11,6 +12,8 @@ $here = $PSScriptRoot
 $cfg = Get-Content -LiteralPath (Join-Path $here 'config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $XD = Join-Path $here 'xdelta3.exe'
 $TMP = $null
+$EBOOT = $null
+$CHOSEN = @{}
 
 function Say([string]$m, [string]$c = 'Gray') { Write-Host $m -ForegroundColor $c }
 function Sha([string]$p) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant() }
@@ -36,7 +39,7 @@ function XdApply([string]$src, [object]$f, [string]$out) {
 function DecryptEboot([string]$eboot, [string[]]$rpcs3List) {
   $work = Join-Path $TMP 'eboot'; New-Item -ItemType Directory -Force -Path $work | Out-Null
   $copy = Join-Path $work 'EBOOT.BIN'; Copy-Item -LiteralPath $eboot -Destination $copy -Force
-  $f = $cfg.eboot
+  $f = $script:EBOOT   # 주의: 매개변수 $eboot와 대소문자만 달라 같은 변수로 취급되므로 script: 범위로 읽음
   if ((Sha $copy) -eq $f.elfSha) { return $copy }   # 이미 복호화된 원본 ELF
   foreach ($rp in $rpcs3List) {
     $exe = Join-Path $rp 'rpcs3.exe'; if (-not (Test-Path -LiteralPath $exe)) { continue }
@@ -335,7 +338,7 @@ function PatchIso([string]$isoPath) {
     NewTmp (Split-Path -Parent $outPath)
     # 원본 파일 꺼내기 -> 확인 -> 한글판 만들기
     $made = @{}
-    foreach ($f in @($cfg.files) + @($cfg.eboot)) {
+    foreach ($f in @($cfg.files) + @($EBOOT)) {
       $key2 = ($f.dst -replace '\\', '/').ToUpperInvariant()
       if (-not $P.ContainsKey($key2)) { throw ("ISO에서 $key2 을(를) 찾지 못했습니다.") }
       $ext = @($P[$key2])
@@ -413,8 +416,64 @@ function PatchIso([string]$isoPath) {
   ClearCaches $rps $null
   Say ''
   Say '한글패치 ISO 생성 완료!' 'Green'
+  foreach ($t in (OptionText $CHOSEN)) { Say ('  ' + $t) }
   Say ('새 ISO: ' + $outPath) 'Green'
   Say '원본 ISO는 바뀌지 않았습니다. 새 ISO로 게임을 실행하세요.'
+}
+
+# ================================================================ 선택 사항 (진동 / 오른쪽 스틱 반전)
+# 한글화(일부 단어 수정 포함)는 항상 적용. 선택 사항에 따라 EBOOT.BIN 차이 파일 4종 중 하나를 씀.
+function OptionText([hashtable]$c) {
+  $t = @(); foreach ($o in $cfg.options) { $t += ($o.label + ': ' + $(if ($c[$o.key]) { '적용' } else { '적용 안 함' })) }; return $t
+}
+function ChooseOptions {
+  $c = @{}; foreach ($o in $cfg.options) { $c[$o.key] = [bool]$o.default }
+  if ($Options) {
+    $want = @($Options.ToLowerInvariant() -split '[,; ]+' | Where-Object { $_ })
+    foreach ($o in $cfg.options) { $c[$o.key] = ($want -contains $o.key) }
+    return $c
+  }
+  if ($NoPrompt) { return $c }
+  $boxes = @{}; $res = $null
+  try {
+    Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing
+    [System.Windows.Forms.Application]::EnableVisualStyles()
+    $f = New-Object System.Windows.Forms.Form
+    $f.Text = $cfg.name + ' 한글패치 ' + $cfg.version
+    $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false; $f.StartPosition = 'CenterScreen'; $f.TopMost = $true
+    $f.Font = New-Object System.Drawing.Font('Malgun Gothic', 10)
+    $y = 16
+    $l = New-Object System.Windows.Forms.Label; $l.Location = New-Object System.Drawing.Point(18, $y); $l.Size = New-Object System.Drawing.Size(440, 46)
+    $l.Text = "한글화(일부 단어 수정 포함)는 항상 적용됩니다.`r`n아래 선택 사항은 원하는 것만 체크하세요."; $f.Controls.Add($l); $y += 56
+    $base = New-Object System.Windows.Forms.CheckBox; $base.Location = New-Object System.Drawing.Point(22, $y); $base.Size = New-Object System.Drawing.Size(430, 28)
+    $base.Text = '한글화 (필수)'; $base.Checked = $true; $base.Enabled = $false; $f.Controls.Add($base); $y += 34
+    foreach ($o in $cfg.options) {
+      $cb = New-Object System.Windows.Forms.CheckBox; $cb.Location = New-Object System.Drawing.Point(22, $y); $cb.Size = New-Object System.Drawing.Size(430, 28)
+      $cb.Text = $o.label; $cb.Checked = $c[$o.key]; $f.Controls.Add($cb); $boxes[$o.key] = $cb; $y += 34
+    }
+    $ok = New-Object System.Windows.Forms.Button; $ok.Text = '적용'; $ok.Location = New-Object System.Drawing.Point(262, ($y + 12)); $ok.Size = New-Object System.Drawing.Size(92, 34); $ok.DialogResult = 'OK'
+    $no = New-Object System.Windows.Forms.Button; $no.Text = '취소'; $no.Location = New-Object System.Drawing.Point(362, ($y + 12)); $no.Size = New-Object System.Drawing.Size(92, 34); $no.DialogResult = 'Cancel'
+    $f.Controls.Add($ok); $f.Controls.Add($no); $f.AcceptButton = $ok; $f.CancelButton = $no; $f.ClientSize = New-Object System.Drawing.Size(472, ($y + 62))
+    $res = [string]$f.ShowDialog()
+    foreach ($o in $cfg.options) { $c[$o.key] = $boxes[$o.key].Checked }
+    $f.Dispose()
+  } catch { $res = $null }
+  if ($res -eq 'OK') { return $c }
+  if ($res) { throw '취소했습니다. 아무것도 바꾸지 않았습니다.' }
+  # 선택 창을 띄울 수 없으면 콘솔에서 묻기
+  Say ''
+  Say '한글화(일부 단어 수정 포함)는 항상 적용됩니다. 아래 선택 사항을 고르세요.' 'Yellow'
+  foreach ($o in $cfg.options) {
+    $d = if ($c[$o.key]) { 'Y' } else { 'N' }
+    $in = Read-Host ($o.label + ' - 적용할까요? (Y/N, 그냥 Enter = ' + $d + ')')
+    if ($in.Trim()) { $c[$o.key] = ($in.Trim().ToUpperInvariant() -eq 'Y') }
+  }
+  return $c
+}
+function SetEboot([hashtable]$c) {
+  $k = if ($c['vib'] -and $c['stick']) { 'both' } elseif ($c['vib']) { 'vib' } elseif ($c['stick']) { 'stick' } else { 'base' }
+  $v = $cfg.eboot.variants.$k; $e = $cfg.eboot
+  $script:EBOOT = [pscustomobject]@{ dst = $e.dst; origSize = $e.origSize; origSha = $e.origSha; elfSha = $e.elfSha; size = $v.size; sha256 = $v.sha256; delta = $v.delta; deltaSha = $v.deltaSha; variant = $k }
 }
 
 # ================================================================ 시작
@@ -426,12 +485,20 @@ Say '============================================================' 'Cyan'
 Say '게임과 RPCS3를 완전히 종료한 상태에서 진행하세요.' 'Yellow'
 
 $root = FindGameRoot
+if ($Mode -eq 'apply') {
+  $CHOSEN = ChooseOptions
+  Say ''
+  Say '적용할 항목:' 'Yellow'
+  Say '  한글화 (일부 단어 수정 포함): 적용'
+  foreach ($t in (OptionText $CHOSEN)) { Say ('  ' + $t) }
+} else { $CHOSEN = @{ vib = $false; stick = $false } }
+SetEboot $CHOSEN
 try {
   if (IsIso $root) { PatchIso $root; return }
   Say "게임 폴더: $root"
   $bk = Join-Path $root ('_hanpatch_backup_' + $cfg.titleId)
   $statePath = Join-Path $bk 'state.json'
-  $all = @($cfg.files) + @($cfg.eboot)
+  $all = @($cfg.files) + @($EBOOT)
   if ((Get-Item -LiteralPath (Join-Path $root 'PS3_GAME\USRDIR\LINKDATA.BNS')).Length -notin @([int64]$cfg.check.size, [int64]($cfg.files | Where-Object { $_.dst -like '*LINKDATA.BNS' }).size)) {
     throw ('이 패치가 지원하는 게임(' + $cfg.titleId + ')이 아닙니다. LINKDATA.BNS 크기가 다릅니다.')
   }
@@ -465,7 +532,7 @@ try {
   # ------------------------------------------------------------ 적용
   if (Test-Path -LiteralPath $statePath) {
     $st = Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
-    Say '이전에 적용한 기록이 있어 원본 기준으로 다시 적용합니다.'
+    Say '이전에 적용한 기록이 있어 원본 백업에서 다시 만듭니다. (선택 사항 변경·버전 업데이트 모두 이렇게 됩니다)'
   } else {
     Say '원본 파일 확인 중... (LINKDATA.BNS가 커서 1~2분 걸릴 수 있습니다)'
     foreach ($f in $all) {
@@ -510,8 +577,13 @@ try {
     throw
   }
   ClearCaches $rps $bk
-  if ($rps.Count -gt 0) { $st.rpcs3 = ($rps -join ';'); $st | ConvertTo-Json | Set-Content -LiteralPath $statePath -Encoding UTF8 }
+  if ($rps.Count -gt 0) { $st | Add-Member -NotePropertyName rpcs3 -NotePropertyValue ($rps -join ';') -Force }
+  $st | Add-Member -NotePropertyName version -NotePropertyValue $cfg.version -Force
+  $st | Add-Member -NotePropertyName options -NotePropertyValue $EBOOT.variant -Force
+  $st | ConvertTo-Json | Set-Content -LiteralPath $statePath -Encoding UTF8
   Say ''
   Say '한글패치 적용 완료!' 'Green'
+  foreach ($t in (OptionText $CHOSEN)) { Say ('  ' + $t) }
+  Say '선택 사항을 바꾸려면 한글패치_적용.bat을 다시 실행하면 됩니다(원본 백업에서 다시 만듭니다).'
   Say ('원본 백업 폴더: ' + $bk + '  (지우지 마세요. 제거할 때 필요합니다)')
 } finally { CleanupTmp }
